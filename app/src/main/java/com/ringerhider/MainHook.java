@@ -15,31 +15,20 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * 去掉 OriginOS 音量条下方的响铃/静音切换按钮。
+ * RingerHider 模块主入口。
  *
- * v1.3 变更（修复 v1.2 的长按截断 bug）：
- *  隐藏方式由 GONE 改为 INVISIBLE（保留布局占位、不绘制、不可触摸）。
- *  根因：vivo 音量对话框窗口为 WRAP_CONTENT——GONE 会让整个窗口高度缩短
- *  「按钮高度」一段；而滑条行底部的白色喇叭块在原生设计里向下探出测量边界
- *  （由按钮占位兜底），窗口变矮后探出段被窗口底边裁掉 → 长按时底部圆角被截断。
- *  改为 INVISIBLE 后窗口几何与出厂完全一致（截断消失），按钮区域变为透明
- *  窗口区（面板视觉终点不变），且 INVISIBLE 视图框架层直接跳过命中测试，
- *  触摸穿透，无需额外处理点击。
- *  复活守卫同步改为：VISIBLE 请求一律改写为 INVISIBLE。
+ * 功能 A（v1.3 稳定）：去掉 OriginOS 音量条下方的响铃/静音切换按钮。
+ * 功能 B（v2.0 新增）：控制中心磁贴/功能卡片圆角接管（详见 QsCornerHook）。
  *
- * v1.2：inflate 后遍历视图树按 id 隐藏（主路径）+ dispatchAttachedToWindow 双
- *  attach 备份路径 + setVisibility 守卫 + AOSP bind$3 状态流替换（防御）。
+ * v1.3：隐藏方式 GONE -> INVISIBLE（保留占位，修复长按截断）。
+ * v1.2：inflate 遍历视图树隐藏（主路径）+ 双 attach 备份 + setVisibility 守卫。
  * v1.1：xposedscope 推荐作用域 + 双进程兼容。
  * v1.0：onAttachedToWindow 单路径（被 AOT 内联绕过，未生效）。
- *
- * 逆向依据（17.0.8.42）：屏幕上的音量面板 = vivo 插件 BriefDialog
- * （vivo_volume_brief_dialog_layout_new），按钮 = ringer_icon_frame
- * （VivoVolumeScaleFrameForNew），复活路径 = BriefDialog.superDismiss()。
  */
 public class MainHook implements IXposedHookLoadPackage {
 
     private static final String TAG = "RingerHider";
-    private static final String VER = "v1.3";
+    private static final String VER = "v3.3";
 
     private static final String SYSTEMUI_PKG = "com.android.systemui";
     private static final String PLUGIN_PKG = "com.vivo.systemuiplugin";
@@ -70,13 +59,103 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         installViewHooks();
         installInflateHook(pkg);
+        // v2.3: 配置/命令广播接收器 —— 修复 v2.0~v2.2 的注册时机 bug：
+        // handleLoadPackage 时 Application 尚未创建（currentApplication() 返回 null，旧代码静默返回），
+        // 改为钩 Application.onCreate（此刻 Context 必然存在）后注册；另保留立即尝试兜底。
+        installReceiverRegistration();
         if (PLUGIN_PKG.equals(pkg)) {
             hookPluginFrameDirect(lpparam);
+            // v2.1: 圆角取值中枢也可能在插件自身进程实例化，双进程都布防
+            QsCornerHook.install(lpparam);
         }
         if (SYSTEMUI_PKG.equals(pkg)) {
             forceAospRingerDrawerUnavailable(lpparam);
+            // v2.0: 控制中心磁贴圆角接管（取值中枢在插件类里，运行于系统界面进程）
+            // v2.1: 插件类由独立 ClassLoader 加载，QsCornerHook 内部已改为 loadClass 拦截捕获
+            QsCornerHook.install(lpparam);
         }
         log(VER + " all hooks installed in " + pkg);
+    }
+
+    // ---------------------------------------------------------- 广播接收器注册
+
+    /** 注册时机修复：钩 Application.onCreate（每个进程必经一次，此刻 context 必存在） */
+    private void installReceiverRegistration() {
+        try {
+            XposedHelpers.findAndHookMethod(android.app.Application.class, "onCreate",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            CornerPrefs.registerReceiver((android.content.Context) param.thisObject);
+                        }
+                    });
+            log("Application.onCreate hook installed (receiver registration point)");
+        } catch (Throwable t) {
+            log("Application.onCreate hook failed: " + t);
+        }
+        // 兜底：若此刻 Application 已存在（重加载场景）直接注册
+        try {
+            CornerPrefs.registerReceiver(android.app.AndroidAppHelper.currentApplication());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------------------------------------------------- 音量隐藏开关（热生效）
+
+    /** 上次观测到的开关状态：检测到 true->false 瞬间把已隐藏视图全部还原 */
+    private static volatile boolean sLastEnabled = true;
+
+    /** 读取隐藏开关；返回 false 前若检测到切换，先执行还原扫描（热生效核心）
+     *  v2.4 修复：先把 sLastEnabled 置为新值再调 restoreAll——旧写法里嵌套调用链
+     *  （setVisibility 钩子 -> ringerActive -> restoreAll -> setVisibility -> 钩子…）
+ *  期间 sLastEnabled 始终为 true，每层都重触发 restoreAll，无限递归 512 帧烧穿
+ *  线程栈，SIGSEGV 栈溢出（tombstone_11 实锤）。另配合 sRestoring 重入守卫双保险。
+     */
+    private static boolean ringerActive() {
+        boolean en = CornerPrefs.ringerEnabled();
+        if (!en && sLastEnabled) {
+            sLastEnabled = false;   // 必须先置位：阻断嵌套链里重复触发还原
+            restoreAll();
+            return en;
+        }
+        sLastEnabled = en;
+        return en;
+    }
+
+    /** 还原执行中的重入标志：还原里调的 setVisibility(VISIBLE) 走的是被我们自己
+     *  hook 的方法，必须放行（否则会被钩子改写回 INVISIBLE / 再度递归） */
+    private static final ThreadLocal<Boolean> sRestoring =
+            new ThreadLocal<Boolean>() {
+                @Override
+                protected Boolean initialValue() {
+                    return Boolean.FALSE;
+                }
+            };
+
+    /** 把当前已隐藏（INVISIBLE）的标记视图全部还原为 VISIBLE（WeakHashMap 遍历，只作用于仍活着的实例） */
+    private static void restoreAll() {
+        if (sRestoring.get()) {
+            return; // 重入保护：嵌套触发时直接返回
+        }
+        int restored = 0;
+        sRestoring.set(Boolean.TRUE);
+        try {
+            synchronized (MARKED) {
+                for (View v : MARKED.keySet()) {
+                    try {
+                        if (v != null && v.getVisibility() != View.VISIBLE) {
+                            v.setVisibility(View.VISIBLE);
+                            restored++;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            MARKED.clear();
+        } finally {
+            sRestoring.set(Boolean.FALSE);
+        }
+        log("ringer hide turned OFF: " + restored + " view(s) restored to VISIBLE");
     }
 
     // ---------------------------------------------------------------- 视图层钩子
@@ -109,17 +188,27 @@ public class MainHook implements IXposedHookLoadPackage {
         XposedHelpers.findAndHookMethod(View.class, "setVisibility", int.class, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                // v2.4 重入守卫：还原流程自己发的 setVisibility 直接放行（否则递归+改写回 INVISIBLE）
+                if (sRestoring.get()) {
+                    return;
+                }
                 if ((Integer) param.args[0] != View.VISIBLE) {
                     return;
                 }
                 View v = (View) param.thisObject;
                 if (MARKED.containsKey(v)) {
+                    if (!ringerActive()) {
+                        return; // 开关已关：放行 VISIBLE，视图自然恢复
+                    }
                     param.args[0] = View.INVISIBLE;
                     log("kept hidden (VISIBLE -> INVISIBLE): class=" + v.getClass().getName());
                     return;
                 }
                 // vivo 按钮类兜底（未标记也拦）
                 if (VIVO_RINGER_FRAME.equals(v.getClass().getName())) {
+                    if (!ringerActive()) {
+                        return;
+                    }
                     MARKED.put(v, Boolean.TRUE);
                     param.args[0] = View.INVISIBLE;
                     log("kept hidden (class match)");
@@ -128,6 +217,9 @@ public class MainHook implements IXposedHookLoadPackage {
                 // AOSP ringer 抽屉兜底
                 if (MOTION_LAYOUT.equals(v.getClass().getName())
                         && "volume_ringer_drawer".equals(idName(v))) {
+                    if (!ringerActive()) {
+                        return;
+                    }
                     MARKED.put(v, Boolean.TRUE);
                     param.args[0] = View.INVISIBLE;
                     log("kept hidden: volume_ringer_drawer");
@@ -137,6 +229,10 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     private void checkAttached(View v, String via) {
+        // 隐藏总开关（热生效：关掉时此调用会触发还原扫描）
+        if (!ringerActive()) {
+            return;
+        }
         String cls = v.getClass().getName();
         if (VIVO_RINGER_FRAME.equals(cls)) {
             hide(v, via + ":class");
@@ -185,6 +281,9 @@ public class MainHook implements IXposedHookLoadPackage {
     }
 
     private void walkAndHide(View v) {
+        if (!ringerActive()) {
+            return;
+        }
         String idn = idName(v);
         if (idn != null && isHideId(idn)) {
             hide(v, "inflate:id=" + idn);
@@ -234,6 +333,9 @@ public class MainHook implements IXposedHookLoadPackage {
      * - 保留布局占位：窗口高度维持出厂几何，防止长按时滑条底部被窗口底边裁掉。
      */
     private void hide(View v, String why) {
+        if (!ringerActive()) {
+            return; // 开关已关：不隐藏
+        }
         MARKED.put(v, Boolean.TRUE);
         v.setClickable(false);
         try {
@@ -267,6 +369,9 @@ public class MainHook implements IXposedHookLoadPackage {
                     new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            if (!ringerActive()) {
+                                return; // 开关已关：不替换状态，原生面板自然显示
+                            }
                             param.args[0] = instance;
                         }
                     });
