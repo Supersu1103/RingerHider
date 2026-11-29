@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name">
+
+        <!-- Xposed / LSPosed 模块声明 -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="隐藏 OriginOS 音量条下方的响铃/静音切换按钮" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="82" />
+        <!-- 推荐作用域：LSPosed 会据此在作用域列表里给这些应用打「推荐」标记。
+             音量 UI 实际渲染在 com.android.systemui 进程，必须勾选它。 -->
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposed_scope" />
+    </application>
+
+</manifest>

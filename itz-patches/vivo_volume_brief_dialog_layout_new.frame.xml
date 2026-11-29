@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  iTZ 主题补丁片段（用户截图对应的音量条 = 简洁音量面板）
+  目标布局：com.vivo.systemuiplugin 的 res/layout/vivo_volume_brief_dialog_layout_new
+  用法：从同版本插件包解出该布局，将其中
+        <com.vivo.systemuiplugin.systemui.volume.VivoVolumeScaleFrameForNew ...> ... </com.vivo.systemuiplugin.systemui.volume.VivoVolumeScaleFrameForNew>
+        整段替换为下面这段（其余内容保持原样），再随 iTZ 主题一起编译。
+  说明：
+    1) 同时做 visibility="gone" + 尺寸清零，因为 BriefDialog.superDismiss() 在面板关闭时
+       会把 ringer_icon_frame setVisibility(VISIBLE) 复位，仅靠 gone 会在第二次弹出时复活；
+       尺寸清零（0dp / minWidth=0 / minHeight=0）保证它即使被复位为 VISIBLE 也测不出可见区域。
+    2) 音量滑条本体、橙色音量数字气泡（volume_percent_header，在滑条行内）不受影响。
+    3) 残留：ringer_icon_frame 的运行时边距由 setBriefDialogConfig() 用代码设置，
+       主题覆盖不掉，音量条底部可能留少量空白边距（比 LSPosed 方案稍差）。
+-->
+<com.vivo.systemuiplugin.systemui.volume.VivoVolumeScaleFrameForNew
+    android:layout_gravity="right"
+    android:id="@id/ringer_icon_frame"
+    android:visibility="gone"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:minWidth="0dp"
+    android:minHeight="0dp"
+    android:elevation="@dimen/vivo_volume_seekbar_shadow_elevation_new"
+    android:outlineSpotShadowColor="#80000000">
+
+    <RelativeLayout
+        android:layout_gravity="end"
+        android:id="@id/bottom_ring_icon_bg"
+        android:background="@color/vivo_volume_seekbar_color_for_blur_new"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:importantForAccessibility="no" />
+
+    <FrameLayout
+        android:layout_gravity="end"
+        android:id="@id/ringer_icon_container"
+        android:layout_width="0dp"
+        android:layout_height="0dp">
+
+        <ImageView
+            android:layout_gravity="center"
+            android:id="@id/ringer_icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:scaleType="center"
+            android:soundEffectsEnabled="false"
+            android:contentDescription="@null" />
+    </FrameLayout>
+</com.vivo.systemuiplugin.systemui.volume.VivoVolumeScaleFrameForNew>

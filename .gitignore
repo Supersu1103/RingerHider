@@ -1,0 +1,23 @@
+# build outputs
+*.apk
+*.aab
+build/
+out/
+*.dex
+*.class
+classes.jar
+
+# keystore & secrets — never commit
+*.keystore
+*.jks
+!sign.keystore.example
+
+# IDE
+.idea/
+*.iml
+.gradle/
+local.properties
+
+# OS
+Thumbs.db
+.DS_Store
