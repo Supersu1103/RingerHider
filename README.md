@@ -1,13 +1,13 @@
 # RingerHider
 
 **LSPosed module for vivo OriginOS: hide the ringer toggle under the volume panel, and take over the control-center tile corner radius.**
-
-一个 LSPosed 模块（vivo OriginOS 7），提供三件事：
+一个 LSPosed 模块（vivo OriginOS 7），这个目前目前有五大功能：
 
 1. **隐藏音量条下方的「响铃 / 振动 / 静音」切换按钮**——系统不提供这个开关，模块在运行时把它藏掉；
 2. **接管控制中心快捷磁贴的圆角**——四档预设 + 自定义滑杆，点选即实时生效，其余部位（头部图标、音量面板、详情页、通知等）保持系统默认；
 3. **桌面时间光影仅图标生效**——dock 栏、大小文件夹、桌面小组件、负一屏（智慧桌面）去除时间光影特效，仅保留图标本体（调用栈 + 类名双路识别；负一屏拦截 vivo 系统光影 SDK 的应用方法 no-op）。
 4. **去除文件夹自动关闭**——打开此功能后 在文件夹内上滑关闭app 将不再自动关闭文件夹 no-op）。
+5. **接管控制中心快捷磁贴的大小比例**——通过滑动调节滑杆可以对控制中心的磁贴大小进行调节 此功能可能会导致部分界面出现异常 no-op）。
 
 <img src="docs/icon-preview.png" width="120" alt="RingerHider 图标">
 
