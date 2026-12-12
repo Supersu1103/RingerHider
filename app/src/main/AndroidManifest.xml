@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name">
+
+        <!-- v2.0: 圆角调节界面（桌面图标入口）；v3.1: 去除原生标题栏，页面内标题居中 -->
+        <activity
+            android:name="com.ringerhider.CornerSettingsActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- v3.5：配置查询 Provider（hook 端冷加载跨进程读 corner_prefs） -->
+        <provider
+            android:name="PrefsProvider"
+            android:exported="true"
+            android:authorities="com.ringerhider.prefs" />
+
+        <!-- Xposed / LSPosed 模块声明 -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="隐藏 OriginOS 音量条下方的响铃/静音切换按钮；接管控制中心磁贴圆角" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="82" />
+        <!-- 推荐作用域：LSPosed 会据此在作用域列表里给这些应用打「推荐」标记。 -->
+        <meta-data
+            android:name="xposedscope"
+            android:resource="@array/xposed_scope" />
+    </application>
+
+</manifest>
